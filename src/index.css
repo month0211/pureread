@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+:root {
+  --pr-bg: #F5F7FA;
+  --pr-surface: #FFFFFF;
+  --pr-ink: #18202C;
+  --pr-muted: #6C7787;
+  --pr-accent: #2F6CA3;
+  --pr-accent-soft: rgba(47, 108, 163, 0.11);
+  --pr-line: rgba(24, 32, 44, 0.08);
+  --pr-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --pr-font-serif: "Noto Serif TC", "Songti TC", "PMingLiU", "Source Han Serif TC", Georgia, serif;
+  --pr-font-kai: "BiauKai", "DFKai-SB", "Kaiti TC", "Noto Serif TC", serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--pr-bg);
+  color: var(--pr-ink);
+  font-family: var(--pr-font-sans);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Hide scrollbars cleanly inside paginated and smooth reading surfaces */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Frosted Glass Pill (Variant B Refined) */
+.glass-pill {
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 10px 30px rgba(20, 35, 60, 0.12), 0 1px 2px rgba(20, 35, 60, 0.05);
+}
+
+.glass-pill-dark {
+  background: rgba(24, 28, 26, 0.88);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+/* Prose typography */
+.pr-prose p {
+  text-indent: 2em;
+  margin: 0 0 0.9em 0;
+  text-align: justify;
+  overflow-wrap: break-word;
+}
+
+.pr-prose h2 {
+  font-size: 1.18em;
+  font-weight: 700;
+  margin: 0 0 1.1em 0;
+  text-indent: 0;
+  letter-spacing: 0.03em;
+}
+
+.pr-prose blockquote {
+  margin: 0.8em 0;
+  padding-left: 0.9em;
+  border-left: 2px solid currentColor;
+  opacity: 0.88;
+  text-indent: 0;
+}
+
+/* Vertical-RL prose flow */
+.pr-prose-vertical p {
+  text-indent: 2em;
+  margin: 0 0 0 0.9em;
+  text-align: justify;
+  overflow-wrap: break-word;
+}
+
+.pr-prose-vertical h2 {
+  font-size: 1.18em;
+  font-weight: 700;
+  margin: 0 0 0 1.2em;
+  text-indent: 0;
+  letter-spacing: 0.06em;
+}
+
+.pr-prose-vertical blockquote {
+  margin: 0 0.8em;
+  padding-top: 0.8em;
+  border-top: 2px solid currentColor;
+  opacity: 0.88;
+  text-indent: 0;
+}
