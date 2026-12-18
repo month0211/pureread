@@ -76,13 +76,33 @@ export function ReaderView({
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const gestureLayerRef = useRef<HTMLDivElement | null>(null);
+  const pageIdxRef = useRef<number>(0);
   const pageStrideRef = useRef<number>(pageStride);
+  const animTimerRef = useRef<number | null>(null);
   const pendingAnchorRef = useRef<{ paragraphIndex: number; rawCharOffset: number; jumpToEnd?: boolean }>({
     paragraphIndex: initialAnchor.paragraphIndex,
     rawCharOffset: initialAnchor.rawCharOffset,
   });
   const scrollTimerRef = useRef<number | null>(null);
-  const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
+  const pointerDragRef = useRef<{
+    x: number;
+    y: number;
+    time: number;
+    pointerId: number;
+    swiping: boolean;
+    lastDx: number;
+  } | null>(null);
+
+  const updatePageIdx = useCallback((idx: number) => {
+    pageIdxRef.current = idx;
+    setPageIdx(idx);
+  }, []);
+
+  const prefersReducedMotion = () =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const isVertical = recipe.writingDirection === 'vertical-rl';
   const isTap = readingMode === 'tap';
@@ -135,19 +155,27 @@ export function ReaderView({
     };
   }, [book.id, book.chapterCount, chapterIndex, recipe.s2twMode, recipe.normalizeQuotes]);
 
-  // Synchronous live DOM anchor capture & persist
+  // Synchronous live DOM anchor capture & persist (temporarily lifts gesture overlay so caret hit-testing sees prose)
   const persistCurrentAnchorSync = useCallback(() => {
     const vp = viewportRef.current;
     if (!vp || !chapter) return null;
-    const anchor = probeVisibleAnchor({
-      container: vp,
-      bookId: book.id,
-      chapterIndex: chapter.chapterIndex,
-      writingDirection: recipe.writingDirection,
-      marginPx: recipe.marginPx,
-      rawBlocks: chapter.rawBlocks,
-      renderedBlocks: chapter.blocks,
-    });
+    const gl = gestureLayerRef.current;
+    const prevPE = gl ? gl.style.pointerEvents : '';
+    if (gl) gl.style.pointerEvents = 'none';
+    let anchor;
+    try {
+      anchor = probeVisibleAnchor({
+        container: vp,
+        bookId: book.id,
+        chapterIndex: chapter.chapterIndex,
+        writingDirection: recipe.writingDirection,
+        marginPx: recipe.marginPx,
+        rawBlocks: chapter.rawBlocks,
+        renderedBlocks: chapter.blocks,
+      });
+    } finally {
+      if (gl) gl.style.pointerEvents = prevPE;
+    }
     const { record, storageWarning } = store.saveAnchorSync(anchor);
     if (storageWarning) showToast(storageWarning);
 
@@ -171,6 +199,7 @@ export function ReaderView({
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onPageHide);
     return () => {
+      if (animTimerRef.current) window.clearTimeout(animTimerRef.current);
       persistCurrentAnchorSync();
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onPageHide);
@@ -195,6 +224,9 @@ export function ReaderView({
     const stride = isTap && !isVertical ? pageStrideRef.current : vp.clientWidth;
     if (stride <= 0) return;
 
+    // Never animate geometry restores or chapter switches
+    content.style.transition = 'none';
+
     let computedStops: VerticalPageStop[] = [{ logicalScrollOffset: 0, leftMaskWidth: recipe.marginPx }];
     let totalPages = 1;
 
@@ -218,11 +250,11 @@ export function ReaderView({
     if (pending.jumpToEnd) {
       if (isTap && isVertical) {
         const lastIdx = Math.max(0, totalPages - 1);
-        setPageIdx(lastIdx);
+        updatePageIdx(lastIdx);
         setVerticalLogicalScroll(vp, computedStops[lastIdx]?.logicalScrollOffset ?? 0);
       } else if (isTap && !isVertical) {
         const lastIdx = Math.max(0, totalPages - 1);
-        setPageIdx(lastIdx);
+        updatePageIdx(lastIdx);
         vp.scrollLeft = 0;
         content.style.transform = `translate3d(${-lastIdx * stride}px, 0, 0)`;
       } else if (isVertical) {
@@ -237,7 +269,7 @@ export function ReaderView({
     // Locate target paragraph element & optional proportional character range
     const targetEl = content.querySelector<HTMLElement>(`[data-p-idx="${pending.paragraphIndex}"]`);
     if (!targetEl) {
-      if (isTap) setPageIdx(0);
+      if (isTap) updatePageIdx(0);
       if (isVertical) {
         setVerticalLogicalScroll(vp, 0);
       } else if (isTap) {
@@ -278,7 +310,7 @@ export function ReaderView({
       for (let i = 0; i < computedStops.length; i++) {
         if (computedStops[i].logicalScrollOffset <= distFromStart + 4) bestIdx = i;
       }
-      setPageIdx(bestIdx);
+      updatePageIdx(bestIdx);
       setVerticalLogicalScroll(vp, computedStops[bestIdx]?.logicalScrollOffset ?? 0);
     } else if (isTap && !isVertical) {
       const contentRect = content.getBoundingClientRect();
@@ -286,7 +318,7 @@ export function ReaderView({
       // Invariant to translate3d because both contentRect.left and anchorRect.left shift together
       const absLeft = anchorRect.left - contentRect.left;
       const targetPage = Math.max(0, Math.min(totalPages - 1, Math.floor(absLeft / stride)));
-      setPageIdx(targetPage);
+      updatePageIdx(targetPage);
       vp.scrollLeft = 0;
       content.style.transform = `translate3d(${-targetPage * stride}px, 0, 0)`;
     } else if (!isTap && isVertical) {
@@ -301,7 +333,7 @@ export function ReaderView({
       const targetTop = Math.max(0, vp.scrollTop + (anchorRect.top - vpRect.top) - 48);
       vp.scrollTop = targetTop;
     }
-  }, [chapter, isTap, isVertical, recipe.marginPx]);
+  }, [chapter, isTap, isVertical, recipe.marginPx, updatePageIdx]);
 
   useLayoutEffect(() => {
     if (!chapter) return;
@@ -357,64 +389,262 @@ export function ReaderView({
     };
   }, [persistCurrentAnchorSync, layoutAndRestoreAnchor]);
 
-  // Page turning (Tap mode)
+  // Synchronously resolve the first paragraph on a horizontal column page (invariant to CSS transition/transform)
+  const findFirstParagraphOnHorizontalPage = useCallback((content: HTMLElement, targetPage: number, stride: number) => {
+    const contentRect = content.getBoundingClientRect();
+    const pageMinX = targetPage * stride - 2;
+    const pageMaxX = (targetPage + 1) * stride - 2;
+    const els = content.querySelectorAll<HTMLElement>('[data-p-idx]');
+    for (let i = 0; i < els.length; i++) {
+      const el = els[i];
+      const rects = el.getClientRects();
+      for (let j = 0; j < rects.length; j++) {
+        const cr = rects[j];
+        if (cr.width <= 0 || cr.height <= 0) continue;
+        const absLeft = cr.left - contentRect.left;
+        if (absLeft >= pageMinX && absLeft < pageMaxX) {
+          const pIdx = Number(el.getAttribute('data-p-idx'));
+          if (Number.isFinite(pIdx)) return pIdx;
+        }
+      }
+    }
+    return 0;
+  }, []);
+
+  // Page turning (Tap & Swipe mode) with crisp 220ms GPU slide animation + instant synchronous Zero-Rollback
   const goToPage = useCallback(
-    (nextPage: number) => {
+    (nextPage: number, animate = true) => {
       const vp = viewportRef.current;
       const content = contentRef.current;
       if (!vp) return;
 
+      if (animTimerRef.current) {
+        window.clearTimeout(animTimerRef.current);
+        animTimerRef.current = null;
+      }
+
       if (nextPage < 0) {
         if (chapterIndex > 0) {
+          if (content) content.style.transition = 'none';
           pendingAnchorRef.current = { paragraphIndex: 0, rawCharOffset: 0, jumpToEnd: true };
           setChapterIndex(chapterIndex - 1);
+        } else if (content && !isVertical) {
+          // Snap back smoothly at start of book
+          content.style.transition = prefersReducedMotion() ? 'none' : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
+          content.style.transform = 'translate3d(0px, 0, 0)';
         }
         return;
       }
       if (nextPage >= pageCount) {
         if (chapterIndex + 1 < book.chapterCount) {
+          if (content) content.style.transition = 'none';
           pendingAnchorRef.current = { paragraphIndex: 0, rawCharOffset: 0 };
           setChapterIndex(chapterIndex + 1);
+        } else if (content && !isVertical) {
+          // Snap back smoothly at end of book
+          content.style.transition = prefersReducedMotion() ? 'none' : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
+          content.style.transform = `translate3d(${-pageIdxRef.current * pageStrideRef.current}px, 0, 0)`;
         }
         return;
       }
 
-      setPageIdx(nextPage);
+      const shouldAnimate = animate && !prefersReducedMotion();
+      updatePageIdx(nextPage);
+
       if (isVertical) {
-        setVerticalLogicalScroll(vp, verticalStops[nextPage]?.logicalScrollOffset ?? 0);
+        setVerticalLogicalScroll(vp, verticalStops[nextPage]?.logicalScrollOffset ?? 0, shouldAnimate);
+        if (shouldAnimate) {
+          animTimerRef.current = window.setTimeout(() => {
+            const settled = persistCurrentAnchorSync();
+            if (settled) {
+              pendingAnchorRef.current = {
+                paragraphIndex: settled.paragraphIndex,
+                rawCharOffset: settled.rawCharOffset,
+              };
+            }
+          }, 260);
+        } else {
+          const saved = persistCurrentAnchorSync();
+          if (saved) {
+            pendingAnchorRef.current = {
+              paragraphIndex: saved.paragraphIndex,
+              rawCharOffset: saved.rawCharOffset,
+            };
+          }
+        }
       } else if (content) {
+        const stride = pageStrideRef.current;
         vp.scrollLeft = 0;
-        content.style.transform = `translate3d(${-nextPage * pageStrideRef.current}px, 0, 0)`;
-      }
-      const saved = persistCurrentAnchorSync();
-      if (saved) {
-        pendingAnchorRef.current = {
-          paragraphIndex: saved.paragraphIndex,
-          rawCharOffset: saved.rawCharOffset,
-        };
+
+        // Instant synchronous Zero-Rollback write BEFORE transition finishes so rapid app kills never roll back
+        if (chapter) {
+          const destParagraph = findFirstParagraphOnHorizontalPage(content, nextPage, stride);
+          const { record } = store.saveAnchorSync({
+            bookId: book.id,
+            chapterIndex: chapter.chapterIndex,
+            paragraphIndex: destParagraph,
+            rawCharOffset: 0,
+          });
+          pendingAnchorRef.current = {
+            paragraphIndex: record.paragraphIndex,
+            rawCharOffset: record.rawCharOffset,
+          };
+          const matchedBm = bookmarks.some(
+            (b) => b.chapterIndex === record.chapterIndex && b.paragraphIndex === record.paragraphIndex
+          );
+          setIsBookmarkedHere(matchedBm);
+        }
+
+        content.style.transition = shouldAnimate ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
+        content.style.transform = `translate3d(${-nextPage * stride}px, 0, 0)`;
+
+        if (shouldAnimate) {
+          animTimerRef.current = window.setTimeout(() => {
+            if (contentRef.current) contentRef.current.style.transition = 'none';
+            const refined = persistCurrentAnchorSync();
+            if (refined) {
+              pendingAnchorRef.current = {
+                paragraphIndex: refined.paragraphIndex,
+                rawCharOffset: refined.rawCharOffset,
+              };
+            }
+          }, 240);
+        } else {
+          const saved = persistCurrentAnchorSync();
+          if (saved) {
+            pendingAnchorRef.current = {
+              paragraphIndex: saved.paragraphIndex,
+              rawCharOffset: saved.rawCharOffset,
+            };
+          }
+        }
       }
     },
-    [book.chapterCount, chapterIndex, isVertical, pageCount, persistCurrentAnchorSync, verticalStops]
+    [
+      book.chapterCount,
+      book.id,
+      bookmarks,
+      chapter,
+      chapterIndex,
+      findFirstParagraphOnHorizontalPage,
+      isVertical,
+      pageCount,
+      persistCurrentAnchorSync,
+      updatePageIdx,
+      verticalStops,
+    ]
   );
 
-  // Tap-zone handler
-  const handleCanvasPointerDown = (e: React.PointerEvent) => {
-    pointerDownRef.current = { x: e.clientX, y: e.clientY };
+  // Unified Tap + Interactive Swipe Gesture Handlers (used on tap-gesture-layer in Tap mode, and canvas in Scroll mode)
+  const handleGesturePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    pointerDragRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      time: performance.now(),
+      pointerId: e.pointerId,
+      swiping: false,
+      lastDx: 0,
+    };
+    if (isTap) {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // synthetic mouse events in tests may not support capture
+      }
+      if (!isVertical && contentRef.current && !overlayOpen) {
+        if (animTimerRef.current) {
+          window.clearTimeout(animTimerRef.current);
+          animTimerRef.current = null;
+        }
+        contentRef.current.style.transition = 'none';
+      }
+    }
   };
 
-  const handleCanvasPointerUp = (e: React.PointerEvent) => {
-    const start = pointerDownRef.current;
-    pointerDownRef.current = null;
-    if (!start) return;
-    const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
-    if (dist >= 8) return; // Drag/scroll gesture, not a tap
+  const handleGesturePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isTap) return;
+    const drag = pointerDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    drag.lastDx = dx;
+
+    if (!drag.swiping && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.1) {
+      drag.swiping = true;
+    }
+
+    // Live 1:1 finger-following slide in horizontal tap mode
+    if (drag.swiping && !overlayOpen && !isVertical && contentRef.current) {
+      const curPage = pageIdxRef.current;
+      const stride = pageStrideRef.current;
+      const atStartEdge = curPage === 0 && dx > 0;
+      const atEndEdge = curPage >= pageCount - 1 && dx < 0;
+      const visualDx = atStartEdge || atEndEdge ? dx * 0.32 : dx;
+      contentRef.current.style.transform = `translate3d(${-curPage * stride + visualDx}px, 0, 0)`;
+    }
+  };
+
+  const finishGesture = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const drag = pointerDragRef.current;
+    pointerDragRef.current = null;
+    if (!drag) return;
+
+    if (isTap) {
+      try {
+        if (e.currentTarget.hasPointerCapture?.(drag.pointerId)) {
+          e.currentTarget.releasePointerCapture(drag.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+    }
 
     const vp = viewportRef.current;
     if (!vp) return;
     const rect = vp.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / rect.width;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    const dist = Math.hypot(dx, dy);
 
     if (isTap) {
+      if (cancelled || drag.swiping) {
+        if (overlayOpen) {
+          setOverlayOpen(false);
+          if (!isVertical && contentRef.current) {
+            contentRef.current.style.transition = prefersReducedMotion()
+              ? 'none'
+              : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
+            contentRef.current.style.transform = `translate3d(${-pageIdxRef.current * pageStrideRef.current}px, 0, 0)`;
+          }
+          return;
+        }
+        const stride = pageStrideRef.current || rect.width;
+        const dt = Math.max(1, performance.now() - drag.time);
+        const velocity = Math.abs(dx) / dt; // px/ms
+        const crossed = !cancelled && (Math.abs(dx) >= stride * 0.16 || (Math.abs(dx) >= 24 && velocity >= 0.35));
+
+        if (crossed) {
+          if (isVertical) {
+            // Vertical-RL: pages flow right-to-left, so swiping right pulls next page into view
+            goToPage(dx > 0 ? pageIdxRef.current + 1 : pageIdxRef.current - 1, true);
+          } else {
+            // Horizontal-TB: swipe left = next page, swipe right = prev page
+            goToPage(dx < 0 ? pageIdxRef.current + 1 : pageIdxRef.current - 1, true);
+          }
+        } else if (!isVertical && contentRef.current) {
+          // Snap smoothly back to current page
+          contentRef.current.style.transition = prefersReducedMotion()
+            ? 'none'
+            : 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
+          contentRef.current.style.transform = `translate3d(${-pageIdxRef.current * stride}px, 0, 0)`;
+        }
+        return;
+      }
+
+      if (dist >= 10) return;
+      const relX = (e.clientX - rect.left) / rect.width;
       if (relX >= 0.3 && relX <= 0.7) {
         setOverlayOpen((o) => !o);
       } else if (relX < 0.3) {
@@ -422,18 +652,19 @@ export function ReaderView({
           setOverlayOpen(false);
         } else {
           // Left 30%: Prev in horizontal-tb, Next in vertical-rl
-          goToPage(isVertical ? pageIdx + 1 : pageIdx - 1);
+          goToPage(isVertical ? pageIdxRef.current + 1 : pageIdxRef.current - 1, true);
         }
       } else {
         if (overlayOpen) {
           setOverlayOpen(false);
         } else {
           // Right 30%: Next in horizontal-tb, Prev in vertical-rl
-          goToPage(isVertical ? pageIdx - 1 : pageIdx + 1);
+          goToPage(isVertical ? pageIdxRef.current - 1 : pageIdxRef.current + 1, true);
         }
       }
     } else {
       // Continuous scroll mode: tap in center 60% toggles floating overlay
+      if (cancelled || dist >= 10) return;
       const relY = (e.clientY - rect.top) / rect.height;
       if (relY >= 0.2 && relY <= 0.8) {
         setOverlayOpen((o) => !o);
@@ -514,8 +745,9 @@ export function ReaderView({
   return (
     <div
       data-testid="reader-root"
-      className="fixed inset-0 overflow-hidden select-none"
+      className="fixed inset-0 overflow-hidden pr-no-callout"
       style={{ backgroundColor: recipe.theme.bg, color: recipe.theme.ink }}
+      onContextMenu={(e) => e.preventDefault()}
     >
       {/* Full-Screen Non-Shrinking Reading Canvas */}
       <div
@@ -525,10 +757,12 @@ export function ReaderView({
         data-reading-mode={readingMode}
         data-page-index={pageIdx}
         data-page-count={pageCount}
-        onPointerDown={handleCanvasPointerDown}
-        onPointerUp={handleCanvasPointerUp}
+        onClick={() => {}}
+        onPointerDown={!isTap ? handleGesturePointerDown : undefined}
+        onPointerUp={!isTap ? (e) => finishGesture(e, false) : undefined}
+        onPointerCancel={!isTap ? (e) => finishGesture(e, true) : undefined}
         onScroll={handleScroll}
-        className="w-full h-full no-scrollbar relative"
+        className="w-full h-full no-scrollbar relative pr-no-callout"
         style={{
           overflowX: isTap ? 'hidden' : isVertical ? 'auto' : 'hidden',
           overflowY: isTap ? 'hidden' : isVertical ? 'hidden' : 'auto',
@@ -539,9 +773,10 @@ export function ReaderView({
         }}
       >
         <div
+          key={chapter?.chapterIndex ?? 'loading'}
           ref={contentRef}
           data-testid="reader-content"
-          className={isVertical ? 'pr-prose-vertical' : 'pr-prose'}
+          className={`${isVertical ? 'pr-prose-vertical' : 'pr-prose'} pr-chapter-enter`}
           style={
             isTap && !isVertical
               ? {
@@ -651,6 +886,25 @@ export function ReaderView({
             style={{ width: `${currentLeftMaskWidth}px`, backgroundColor: recipe.theme.bg }}
           />
         </>
+      )}
+
+      {/* Transparent Tap & Swipe Gesture Layer (Tap mode only):
+          Contains ZERO text nodes + has click handler + touch-action: none so Android Chrome
+          Touch-to-Search (bottom Google bar) and iOS Lookup callouts can NEVER fire on reading taps. */}
+      {isTap && (
+        <div
+          ref={gestureLayerRef}
+          data-testid="tap-gesture-layer"
+          aria-label="閱讀翻頁操作區"
+          onClick={() => {}}
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={handleGesturePointerDown}
+          onPointerMove={handleGesturePointerMove}
+          onPointerUp={(e) => finishGesture(e, false)}
+          onPointerCancel={(e) => finishGesture(e, true)}
+          className="fixed inset-0 z-20 pr-no-callout"
+          style={{ touchAction: 'none' }}
+        />
       )}
 
       {/* Subtle top running header (chapter title only — zero anchor debug text) */}

@@ -35,6 +35,33 @@ body,
   display: none;
 }
 
+/* Suppress mobile browser Touch-to-Search / iOS lookup callouts on reading canvas */
+.pr-no-callout {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@keyframes pr-chapter-fade {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.pr-chapter-enter {
+  animation: pr-chapter-fade 180ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pr-chapter-enter {
+    animation: none;
+  }
+}
+
 /* Frosted Glass Pill (Variant B Refined) */
 .glass-pill {
   background: rgba(255, 255, 255, 0.84);

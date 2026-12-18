@@ -177,14 +177,15 @@ export function getVerticalLogicalScroll(el: HTMLElement): number {
   return Math.max(0, maxScroll - el.scrollLeft);
 }
 
-export function setVerticalLogicalScroll(el: HTMLElement, logicalOffset: number): void {
+export function setVerticalLogicalScroll(el: HTMLElement, logicalOffset: number, smooth = false): void {
   const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
   const clamped = Math.max(0, Math.min(maxScroll, logicalOffset));
   const sign = detectVerticalScrollType();
-  if (sign === 'negative') {
-    el.scrollLeft = -clamped;
+  const targetLeft = sign === 'negative' ? -clamped : maxScroll - clamped;
+  if (smooth && typeof el.scrollTo === 'function') {
+    el.scrollTo({ left: targetLeft, behavior: 'smooth' });
   } else {
-    el.scrollLeft = maxScroll - clamped;
+    el.scrollLeft = targetLeft;
   }
 }
 

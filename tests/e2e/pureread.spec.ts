@@ -284,6 +284,7 @@ test.describe('PureRead Offline PWA — Critical Browser E2E Suite', () => {
       await page.mouse.click(box.x + box.width * 0.88, box.y + box.height * 0.5);
     }
     await expect(viewport).toHaveAttribute('data-page-index', String(totalPages - 2));
+    await page.waitForTimeout(280);
 
     const penultStats = await measureVisibleMargins();
     expect(penultStats.count).toBeGreaterThan(0);
@@ -297,6 +298,7 @@ test.describe('PureRead Offline PWA — Critical Browser E2E Suite', () => {
     // Turn to FINAL page (totalPages - 1)
     await page.mouse.click(box.x + box.width * 0.88, box.y + box.height * 0.5);
     await expect(viewport).toHaveAttribute('data-page-index', String(totalPages - 1));
+    await page.waitForTimeout(280);
 
     const lastStats = await measureVisibleMargins();
     expect(lastStats.count).toBeGreaterThan(0);
@@ -307,5 +309,57 @@ test.describe('PureRead Offline PWA — Critical Browser E2E Suite', () => {
       expect(r.right).toBeLessThanOrEqual(24);
     }
   });
+
+  test('6. Gesture shield blocks text-node hits + left/right swipe turns pages in horizontal & vertical-rl', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByTestId('file-input').setInputFiles({
+      name: '滑動翻頁測試.txt',
+      mimeType: 'text/plain',
+      buffer: makeLongChineseTxtBuffer(),
+    });
+
+    const viewport = page.getByTestId('reader-viewport');
+    await expect(viewport).toBeVisible({ timeout: 10_000 });
+    await expect(viewport).toContainText('記憶體');
+
+    // Verify transparent gesture shield covers the tap viewport with zero text nodes (prevents Android Touch-to-Search)
+    const gestureLayer = page.getByTestId('tap-gesture-layer');
+    await expect(gestureLayer).toBeVisible();
+    await expect(gestureLayer).toHaveCSS('touch-action', 'none');
+    const shieldText = await gestureLayer.textContent();
+    expect(shieldText).toBe('');
+
+    const box = (await viewport.boundingBox())!;
+    const swipe = async (fromRelX: number, toRelX: number) => {
+      const y = box.y + box.height * 0.5;
+      await page.mouse.move(box.x + box.width * fromRelX, y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * toRelX, y, { steps: 8 });
+      await page.mouse.up();
+    };
+
+    // Horizontal swipe LEFT -> Next page (0 -> 1)
+    await swipe(0.8, 0.25);
+    await expect(viewport).toHaveAttribute('data-page-index', '1');
+
+    // Horizontal swipe RIGHT -> Prev page (1 -> 0)
+    await swipe(0.25, 0.8);
+    await expect(viewport).toHaveAttribute('data-page-index', '0');
+
+    // Switch to vertical-rl (文庫直排) and test inverted swipe direction (swipe RIGHT -> Next page 0 -> 1)
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await page.getByTestId('preset-chip-preset-vertical').click();
+    await expect(viewport).toHaveAttribute('data-writing-direction', 'vertical-rl');
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await expect(page.getByTestId('floating-bottom-pill')).toHaveCSS('opacity', '0');
+
+    await swipe(0.25, 0.8);
+    await expect(viewport).toHaveAttribute('data-page-index', '1');
+    await swipe(0.8, 0.25);
+    await expect(viewport).toHaveAttribute('data-page-index', '0');
+  });
 });
+
 
