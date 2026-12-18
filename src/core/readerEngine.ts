@@ -240,7 +240,21 @@ export function probeVisibleAnchor(params: {
   const xOffsets = isVertical
     ? [rect.right - marginPx - 14, rect.right - marginPx - 42, rect.right - marginPx - 76]
     : [rect.left + marginPx + 14, rect.left + marginPx + 48, rect.left + marginPx + 88];
-  const yOffsets = [rect.top + 28, rect.top + 60, rect.top + 100, rect.top + 150];
+  const yOffsets = [rect.top + 58, rect.top + 88, rect.top + 128, rect.top + 178];
+
+  const isHostVisibleInViewport = (el: HTMLElement): boolean => {
+    const rects = el.getClientRects();
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i];
+      if (r.width <= 0 || r.height <= 0) continue;
+      const horizVisible = r.left < rect.right - marginPx + 4 && r.right > rect.left + marginPx - 4;
+      const vertVisible = r.bottom > rect.top + 8 && r.top < rect.bottom - 8;
+      if (isVertical ? horizVisible : horizVisible && vertVisible) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   // Tier 1 & Tier 2: caretPositionFromPoint / caretRangeFromPoint
   for (const y of yOffsets) {
@@ -249,7 +263,7 @@ export function probeVisibleAnchor(params: {
       const hit = caretAtPoint(x, y);
       if (!hit) continue;
       const host = findBlockHost(hit.node, container);
-      if (!host) continue;
+      if (!host || !isHostVisibleInViewport(host)) continue;
       const pIdx = Number(host.getAttribute('data-p-idx'));
       if (!Number.isFinite(pIdx) || pIdx < 0 || pIdx >= rawBlocks.length) continue;
 
@@ -260,15 +274,11 @@ export function probeVisibleAnchor(params: {
     }
   }
 
-  // Tier 3: Fallback bounding-rect scan over [data-p-idx] elements inside viewport
+  // Tier 3: Fallback client-rect scan over [data-p-idx] elements inside viewport
   const blockEls = container.querySelectorAll<HTMLElement>('[data-p-idx]');
   for (let i = 0; i < blockEls.length; i++) {
     const el = blockEls[i];
-    const r = el.getBoundingClientRect();
-    const visible = isVertical
-      ? r.left < rect.right - marginPx + 4 && r.right > rect.left + marginPx - 4
-      : r.bottom > rect.top + 8 && r.top < rect.bottom - 8;
-    if (visible) {
+    if (isHostVisibleInViewport(el)) {
       const pIdx = Number(el.getAttribute('data-p-idx'));
       if (Number.isFinite(pIdx)) {
         return { bookId, chapterIndex, paragraphIndex: pIdx, rawCharOffset: 0 };
@@ -391,12 +401,14 @@ export function measureVerticalPagination(
 }
 
 /**
- * Computes exact horizontal multi-column page count (stride === viewportWidth when
- * column-width = calc(100vw - 2 * marginPx) and column-gap = calc(2 * marginPx)).
+ * Computes exact horizontal multi-column page count.
+ * In Blink/WebKit multi-column layout, overflowing columns omit trailing inline-end padding so
+ * scrollWidth is (N * stride - marginPx) rather than (N * stride); using ceil((scrollWidth - 2) / stride)
+ * returns exact N whether trailing padding is included or omitted.
  */
 export function computeHorizontalPageCount(scrollWidth: number, viewportWidth: number): number {
   if (viewportWidth <= 0) return 1;
-  return Math.max(1, Math.round(scrollWidth / viewportWidth));
+  return Math.max(1, Math.ceil((scrollWidth - 2) / viewportWidth));
 }
 
 export function fontStackFor(key: FontFamilyKey): string {

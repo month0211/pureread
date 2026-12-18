@@ -226,4 +226,86 @@ test.describe('PureRead Offline PWA — Critical Browser E2E Suite', () => {
     );
     expect(remainingAnchorKeys).toHaveLength(0);
   });
+
+  test('5. Long horizontal chapter keeps exact margins on penultimate & final page (zero drift, zero last-page clamp)', async ({
+    page,
+  }) => {
+    await page.goto('/');
+
+    // Build a 140-paragraph chapter (~25+ pages on 390x844) to catch cumulative drift & last-page clamp
+    const longChapterLines = ['第221章 不要臉'];
+    for (let i = 1; i <= 140; i++) {
+      longChapterLines.push(
+        `「朱家不缺生命原液，她的傷勢、容貌應該已經恢復，現在朱家要告你惡意報復，並要求松海分部捉拿止殺宮主。」第${i}段內容繼續推進劇情，確認每一頁的左右邊距完全對齊。`
+      );
+    }
+    await page.getByTestId('file-input').setInputFiles({
+      name: '長章節對齊測試.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(longChapterLines.join('\n\n'), 'utf8'),
+    });
+
+    const viewport = page.getByTestId('reader-viewport');
+    await expect(viewport).toBeVisible({ timeout: 10_000 });
+    await expect(viewport).toContainText('朱家不缺生命原液');
+
+    const totalPages = Number(await viewport.getAttribute('data-page-count'));
+    expect(totalPages).toBeGreaterThanOrEqual(15);
+
+    const box = (await viewport.boundingBox())!;
+    const measureVisibleMargins = async () =>
+      page.evaluate(() => {
+        const vp = document.querySelector('[data-testid="reader-viewport"]')!;
+        const vpRect = vp.getBoundingClientRect();
+        const ps = Array.from(vp.querySelectorAll<HTMLElement>('[data-p-idx]'));
+        const rects: Array<{ left: number; right: number }> = [];
+        for (const p of ps) {
+          for (const cr of Array.from(p.getClientRects())) {
+            if (cr.width > 20 && cr.right > vpRect.left + 1 && cr.left < vpRect.right - 1) {
+              rects.push({ left: cr.left - vpRect.left, right: vpRect.right - cr.right });
+            }
+          }
+        }
+        return { vw: vpRect.width, count: rects.length, rects };
+      });
+
+    // Check page 1
+    const firstStats = await measureVisibleMargins();
+    expect(firstStats.count).toBeGreaterThan(0);
+    for (const r of firstStats.rects) {
+      expect(r.left).toBeGreaterThanOrEqual(20);
+      expect(r.left).toBeLessThanOrEqual(24);
+      expect(r.right).toBeGreaterThanOrEqual(20);
+      expect(r.right).toBeLessThanOrEqual(24);
+    }
+
+    // Turn all the way to penultimate page (N-1) and final page (N)
+    for (let p = 1; p < totalPages - 1; p++) {
+      await page.mouse.click(box.x + box.width * 0.88, box.y + box.height * 0.5);
+    }
+    await expect(viewport).toHaveAttribute('data-page-index', String(totalPages - 2));
+
+    const penultStats = await measureVisibleMargins();
+    expect(penultStats.count).toBeGreaterThan(0);
+    for (const r of penultStats.rects) {
+      expect(r.left).toBeGreaterThanOrEqual(20);
+      expect(r.left).toBeLessThanOrEqual(24);
+      expect(r.right).toBeGreaterThanOrEqual(20);
+      expect(r.right).toBeLessThanOrEqual(24);
+    }
+
+    // Turn to FINAL page (totalPages - 1)
+    await page.mouse.click(box.x + box.width * 0.88, box.y + box.height * 0.5);
+    await expect(viewport).toHaveAttribute('data-page-index', String(totalPages - 1));
+
+    const lastStats = await measureVisibleMargins();
+    expect(lastStats.count).toBeGreaterThan(0);
+    for (const r of lastStats.rects) {
+      expect(r.left).toBeGreaterThanOrEqual(20);
+      expect(r.left).toBeLessThanOrEqual(24);
+      expect(r.right).toBeGreaterThanOrEqual(20);
+      expect(r.right).toBeLessThanOrEqual(24);
+    }
+  });
 });
+

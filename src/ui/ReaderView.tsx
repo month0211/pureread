@@ -67,12 +67,16 @@ export function ReaderView({
   // Pagination state (tap mode)
   const [pageIdx, setPageIdx] = useState(0);
   const [pageCount, setPageCount] = useState(1);
+  const [pageStride, setPageStride] = useState<number>(() =>
+    typeof window !== 'undefined' ? Math.max(200, Math.floor(window.innerWidth)) : 390
+  );
   const [verticalStops, setVerticalStops] = useState<VerticalPageStop[]>([
     { logicalScrollOffset: 0, leftMaskWidth: recipe.marginPx },
   ]);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const pageStrideRef = useRef<number>(pageStride);
   const pendingAnchorRef = useRef<{ paragraphIndex: number; rawCharOffset: number; jumpToEnd?: boolean }>({
     paragraphIndex: initialAnchor.paragraphIndex,
     rawCharOffset: initialAnchor.rawCharOffset,
@@ -179,22 +183,34 @@ export function ReaderView({
     const content = contentRef.current;
     if (!vp || !content || !chapter) return;
 
-    const vw = vp.clientWidth;
-    if (vw <= 0) return;
+    const exactStride = Math.floor(vp.getBoundingClientRect().width);
+    if (exactStride <= 0) return;
+
+    if (isTap && !isVertical && exactStride !== pageStrideRef.current) {
+      pageStrideRef.current = exactStride;
+      setPageStride(exactStride);
+      return;
+    }
+
+    const stride = isTap && !isVertical ? pageStrideRef.current : vp.clientWidth;
+    if (stride <= 0) return;
 
     let computedStops: VerticalPageStop[] = [{ logicalScrollOffset: 0, leftMaskWidth: recipe.marginPx }];
     let totalPages = 1;
 
     if (isTap && isVertical) {
+      content.style.transform = 'none';
       const geom = measureVerticalPagination(vp, content, recipe.marginPx);
       computedStops = geom.stops;
       totalPages = geom.pageCount;
       setVerticalStops(computedStops);
       setPageCount(totalPages);
     } else if (isTap && !isVertical) {
-      totalPages = computeHorizontalPageCount(vp.scrollWidth, vw);
+      vp.scrollLeft = 0;
+      totalPages = computeHorizontalPageCount(content.scrollWidth, stride);
       setPageCount(totalPages);
     } else {
+      content.style.transform = 'none';
       setPageCount(1);
     }
 
@@ -207,9 +223,10 @@ export function ReaderView({
       } else if (isTap && !isVertical) {
         const lastIdx = Math.max(0, totalPages - 1);
         setPageIdx(lastIdx);
-        vp.scrollLeft = lastIdx * vw;
+        vp.scrollLeft = 0;
+        content.style.transform = `translate3d(${-lastIdx * stride}px, 0, 0)`;
       } else if (isVertical) {
-        setVerticalLogicalScroll(vp, Math.max(0, vp.scrollWidth - vw));
+        setVerticalLogicalScroll(vp, Math.max(0, vp.scrollWidth - stride));
       } else {
         vp.scrollTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
       }
@@ -221,8 +238,12 @@ export function ReaderView({
     const targetEl = content.querySelector<HTMLElement>(`[data-p-idx="${pending.paragraphIndex}"]`);
     if (!targetEl) {
       if (isTap) setPageIdx(0);
-      if (isVertical) setVerticalLogicalScroll(vp, 0);
-      else {
+      if (isVertical) {
+        setVerticalLogicalScroll(vp, 0);
+      } else if (isTap) {
+        vp.scrollLeft = 0;
+        content.style.transform = 'translate3d(0px, 0, 0)';
+      } else {
         vp.scrollLeft = 0;
         vp.scrollTop = 0;
       }
@@ -260,12 +281,14 @@ export function ReaderView({
       setPageIdx(bestIdx);
       setVerticalLogicalScroll(vp, computedStops[bestIdx]?.logicalScrollOffset ?? 0);
     } else if (isTap && !isVertical) {
-      const vpRect = vp.getBoundingClientRect();
+      const contentRect = content.getBoundingClientRect();
       const anchorRect = getAnchorClientRect();
-      const absLeft = vp.scrollLeft + (anchorRect.left - vpRect.left);
-      const targetPage = Math.max(0, Math.min(totalPages - 1, Math.floor(absLeft / vw)));
+      // Invariant to translate3d because both contentRect.left and anchorRect.left shift together
+      const absLeft = anchorRect.left - contentRect.left;
+      const targetPage = Math.max(0, Math.min(totalPages - 1, Math.floor(absLeft / stride)));
       setPageIdx(targetPage);
-      vp.scrollLeft = targetPage * vw;
+      vp.scrollLeft = 0;
+      content.style.transform = `translate3d(${-targetPage * stride}px, 0, 0)`;
     } else if (!isTap && isVertical) {
       const vpRect = vp.getBoundingClientRect();
       const curLogical = getVerticalLogicalScroll(vp);
@@ -287,6 +310,7 @@ export function ReaderView({
     chapter,
     isTap,
     isVertical,
+    pageStride,
     recipe.fontSizePx,
     recipe.lineHeight,
     recipe.marginPx,
@@ -298,13 +322,13 @@ export function ReaderView({
   useEffect(() => {
     const vp = viewportRef.current;
     if (!vp) return;
-    let lastW = vp.clientWidth;
-    let lastH = vp.clientHeight;
+    let lastW = Math.floor(vp.getBoundingClientRect().width);
+    let lastH = Math.floor(vp.getBoundingClientRect().height);
     let resizeTimer: number | null = null;
 
     const ro = new ResizeObserver(() => {
-      const nextW = vp.clientWidth;
-      const nextH = vp.clientHeight;
+      const nextW = Math.floor(vp.getBoundingClientRect().width);
+      const nextH = Math.floor(vp.getBoundingClientRect().height);
       if (nextW === lastW && nextH === lastH) return;
       lastW = nextW;
       lastH = nextH;
@@ -318,7 +342,12 @@ export function ReaderView({
       }
       if (resizeTimer) window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => {
-        layoutAndRestoreAnchor();
+        if (nextW > 0 && nextW !== pageStrideRef.current) {
+          pageStrideRef.current = nextW;
+          setPageStride(nextW);
+        } else {
+          layoutAndRestoreAnchor();
+        }
       }, 100);
     });
     ro.observe(vp);
@@ -332,6 +361,7 @@ export function ReaderView({
   const goToPage = useCallback(
     (nextPage: number) => {
       const vp = viewportRef.current;
+      const content = contentRef.current;
       if (!vp) return;
 
       if (nextPage < 0) {
@@ -352,8 +382,9 @@ export function ReaderView({
       setPageIdx(nextPage);
       if (isVertical) {
         setVerticalLogicalScroll(vp, verticalStops[nextPage]?.logicalScrollOffset ?? 0);
-      } else {
-        vp.scrollLeft = nextPage * vp.clientWidth;
+      } else if (content) {
+        vp.scrollLeft = 0;
+        content.style.transform = `translate3d(${-nextPage * pageStrideRef.current}px, 0, 0)`;
       }
       const saved = persistCurrentAnchorSync();
       if (saved) {
@@ -514,16 +545,20 @@ export function ReaderView({
           style={
             isTap && !isVertical
               ? {
-                  // Zero-drift CSS multi-column: columnWidth + columnGap === 100vw
+                  // Zero-drift exact integer multi-column: columnWidth + columnGap === pageStride
+                  // Translated via translate3d so the final page never clamps against missing trailing padding-right
+                  width: `${pageStride}px`,
                   height: '100%',
                   columnFill: 'auto',
-                  columnWidth: `calc(100vw - ${2 * recipe.marginPx}px)`,
+                  columnWidth: `${Math.max(120, pageStride - 2 * recipe.marginPx)}px`,
                   columnGap: `${2 * recipe.marginPx}px`,
                   paddingTop: '48px',
                   paddingBottom: '36px',
                   paddingLeft: `${recipe.marginPx}px`,
                   paddingRight: `${recipe.marginPx}px`,
                   boxSizing: 'border-box',
+                  transform: `translate3d(${-pageIdx * pageStride}px, 0, 0)`,
+                  willChange: 'transform',
                 }
               : isTap && isVertical
                 ? {
@@ -534,6 +569,7 @@ export function ReaderView({
                     paddingRight: `${recipe.marginPx}px`,
                     paddingLeft: `calc(100vw - ${recipe.marginPx}px)`,
                     boxSizing: 'border-box',
+                    transform: 'none',
                   }
                 : {
                     paddingTop: '48px',
@@ -542,6 +578,7 @@ export function ReaderView({
                     paddingRight: `${recipe.marginPx}px`,
                     boxSizing: 'border-box',
                     height: isVertical ? '100%' : 'auto',
+                    transform: 'none',
                   }
           }
         >
