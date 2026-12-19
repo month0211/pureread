@@ -187,14 +187,40 @@ export default function App() {
   const openBookSummary = openBookId ? books.find((b) => b.id === openBookId) ?? null : null;
 
   const handleSelectPreset = (id: string) => {
+    const target = presets.find((p) => p.id === id);
+    if (target && target.builtIn) {
+      const nextDirection =
+        target.id === 'preset-vertical'
+          ? 'vertical-rl'
+          : activeRecipe.id === 'preset-vertical'
+            ? 'horizontal-tb'
+            : activeRecipe.writingDirection;
+
+      const merged: TypographyRecipe = {
+        ...target,
+        fontFamily: activeRecipe.fontFamily,
+        fontSizePx: activeRecipe.fontSizePx,
+        lineHeight: activeRecipe.lineHeight,
+        marginPx: activeRecipe.marginPx,
+        s2twMode: activeRecipe.s2twMode,
+        normalizeQuotes: activeRecipe.normalizeQuotes,
+        writingDirection: nextDirection,
+      };
+      setPresets((prev) => prev.map((p) => (p.id === merged.id ? merged : p)));
+      setActiveRecipeId(id);
+      store.savePreferences({ activeRecipeId: id });
+      void store.savePreset(merged);
+      return;
+    }
+
     setActiveRecipeId(id);
     store.savePreferences({ activeRecipeId: id });
   };
 
   const handleUpdateRecipe = async (patch: Partial<TypographyRecipe>) => {
     const updated: TypographyRecipe = { ...activeRecipe, ...patch };
-    const saved = await store.savePreset(updated);
-    setPresets((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
+    setPresets((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    await store.savePreset(updated);
   };
 
   const handleChangeReadingMode = (mode: ReadingMode) => {

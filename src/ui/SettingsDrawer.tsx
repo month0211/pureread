@@ -6,7 +6,7 @@ import type {
   TypographyRecipe,
   WritingDirection,
 } from '../core/types';
-import { RECIPE_BOUNDS, encodeRecipeHash } from '../core/store';
+import { DEFAULT_PRESETS, RECIPE_BOUNDS, encodeRecipeHash } from '../core/store';
 import { fontStackFor, transformBlocks } from '../core/readerEngine';
 
 interface SettingsDrawerProps {
@@ -180,6 +180,40 @@ export function SettingsDrawer({
         {/* Group 2: 排版 */}
         <div className="rounded-2xl bg-white p-3.5 border border-[#18202C]/[0.07] flex flex-col gap-3">
           <div className="text-[11px] font-bold text-[#6C7787] tracking-wide">排版</div>
+
+          <div className="flex items-center justify-between text-[13px]">
+            <span>色調</span>
+            <div className="inline-flex items-center gap-1.5">
+              {DEFAULT_PRESETS.filter((p) => p.id !== 'preset-vertical').map((preset) => {
+                const active = recipe.theme.bg.toLowerCase() === preset.theme.bg.toLowerCase();
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`theme-swatch-${preset.id}`}
+                    onClick={() => {
+                      if (recipe.builtIn && recipe.id !== 'preset-vertical') {
+                        onSelectPreset(preset.id);
+                      } else {
+                        onUpdateRecipe({ theme: preset.theme });
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-semibold cursor-pointer border transition-colors ${
+                      active
+                        ? 'border-[#2F6CA3] bg-[#2F6CA3]/10 text-[#18202C]'
+                        : 'border-[#18202C]/10 bg-[#F5F7FA] text-[#6C7787]'
+                    }`}
+                  >
+                    <span
+                      className="w-3 h-3 rounded-full border border-black/15 shrink-0"
+                      style={{ backgroundColor: preset.theme.bg }}
+                    />
+                    <span>{preset.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="flex items-center justify-between text-[13px]">
             <span>字級</span>

@@ -162,15 +162,27 @@ test.describe('PureRead Offline PWA — Critical Browser E2E Suite', () => {
     expect(afterBox.height).toBe(beforeBox.height);
     expect(afterBox.y).toBe(beforeBox.y);
 
-    // Open Settings -> test live preview font size & quote toggle -> generate share URL
+    // Open Settings -> test live preview font size, font family & quote toggle -> verify theme switch preserves them
     await page.getByTestId('open-settings-btn').click();
     await expect(page.getByTestId('settings-drawer')).toBeVisible();
     await page.getByTestId('font-inc').click();
-    await expect(page.getByTestId('font-size-val')).toHaveText('19px');
+    await page.getByTestId('font-inc').click();
+    await expect(page.getByTestId('font-size-val')).toHaveText('20px');
+    await page.locator('[data-testid="settings-drawer"] button:has-text("楷體")').click();
     await page.getByTestId('quote-off').click();
     await expect(page.getByTestId('settings-live-preview')).toContainText('“');
     await page.getByTestId('quote-on').click();
     await expect(page.getByTestId('settings-live-preview')).toContainText('「');
+
+    // Switch color theme inside Settings AND via floating pill — font size & family must NOT reset!
+    await page.getByTestId('theme-swatch-preset-night').click();
+    await expect(page.getByTestId('font-size-val')).toHaveText('20px');
+    await expect(viewport).toHaveCSS('font-size', '20px');
+    await page.getByTestId('close-settings-btn').click();
+    await page.getByTestId('preset-chip-preset-gray').click();
+    await expect(viewport).toHaveCSS('font-size', '20px');
+    await page.getByTestId('open-settings-btn').click();
+    await expect(page.getByTestId('font-size-val')).toHaveText('20px');
 
     await page.getByTestId('share-recipe-btn').click();
     const shareText = (await page.getByTestId('recipe-share-output').textContent()) ?? '';
